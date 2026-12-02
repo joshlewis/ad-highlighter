@@ -1,6 +1,6 @@
 // Ad Highlighter: the popup, where a person picks the highlight color.
 //
-// Each change shows on every open X and Facebook tab at once:
+// Each change shows on every open tab of a supported site at once:
 // src/page-color.js follows the saved color.
 
 (() => {

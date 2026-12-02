@@ -154,17 +154,21 @@ test('unmarks an element that is no longer one of the posts', async () => {
 test('a change to the site after watch() starts does not reach the scans', async () => {
   const [result, errors] = await withCore(async (page, errors) => [
     await page.evaluate(async () => {
-      const site = way(articles, () => true, 'img');
+      const post = document.getElementById('a');
+      post.style.width = '600px';
+      post.innerHTML = '<div id="set-in" style="width:576px; background:rgb(255, 255, 255)">Set in</div>';
+      const site = { ...way(articles, () => true, 'img'), fullWidthInset: 12 };
       adHighlighter.watch(site);
       site.keepColors = '[[not a selector';
       site.ways.push({ posts: null, isAd: null });
+      site.fullWidthInset = 0;
       change();
       await nextFrame();
-      return markedIds();
+      return { marked: markedIds(), setInIsFullWidth: document.getElementById('set-in').hasAttribute('data-ad-highlighter-full-width') };
     }),
     errors,
   ]);
-  assert.deepEqual(result, ['a', 'b']);
+  assert.deepEqual(result, { marked: ['a', 'b'], setInIsFullWidth: true });
   assert.deepEqual(errors, []);
 });
 
@@ -406,6 +410,10 @@ test('watch() throws before it starts for a site in the wrong form', async () =>
         { ways: [{ posts: articles }] },
         { ways: [{ isAd: () => true }] },
         way(articles, () => true, '[[not a selector'),
+        { ...way(articles, () => true), fullWidthInset: '12' },
+        { ...way(articles, () => true), fullWidthInset: -1 },
+        { ...way(articles, () => true), fullWidthInset: NaN },
+        { ...way(articles, () => true), fullWidthInset: Infinity },
       ];
       const messages = sites.map((site) => {
         try {
@@ -426,6 +434,12 @@ test('watch() throws before it starts for a site in the wrong form', async () =>
   assert.match(result.messages[2], /site\.ways\[0\] needs/);
   assert.match(result.messages[3], /site\.ways\[0\] needs/);
   assert.match(result.messages[4], /site\.keepColors is not a CSS selector/);
+  for (const message of result.messages.slice(5)) assert.match(message, /site\.fullWidthInset must be a number/);
+  // The message shows that the value is a string, so it does not read as
+  // a good number.
+  assert.match(result.messages[5], /not the string "12"$/);
+  assert.match(result.messages[7], /not the number NaN$/);
+  assert.equal(result.messages.length, 9);
   // No watch started: the last site would mark both posts, and the page
   // change caused no scans and no errors.
   assert.deepEqual(result.marked, []);
@@ -470,6 +484,75 @@ test('marks the elements around a kept part with text, but never one with text o
   assert.ok(result.later.every(([, keep, around]) => !keep && !around), JSON.stringify(result.later));
 });
 
+test('fullWidthInset: a part up to twice that many pixels narrower than the post counts as full width, and a narrower one keeps colors', async () => {
+  // The marks of parts as wide as the post, 24 pixels narrower (set in 12
+  // on each side), 26 pixels narrower, and wider than the post, for a site
+  // with the inset given. Each part sits in the middle of the post.
+  const marksWith = (inset) =>
+    withCore((page) =>
+      page.evaluate((fullWidthInset) => {
+        const post = document.getElementById('a');
+        post.style.width = '600px';
+        post.innerHTML = ['full:600px', 'wider-1:601px', 'in-12:576px', 'in-13:574px', 'wider:602px']
+          .map((part) => part.split(':'))
+          .map(([id, width]) => `<div id="${id}" style="width:${width}; margin:0 auto; background:rgb(255, 255, 255)">${id}</div>`)
+          .join('');
+        const site = way(articles, (element) => element.id === 'a');
+        adHighlighter.watch(fullWidthInset === undefined ? site : { ...site, fullWidthInset });
+        return ['full', 'wider-1', 'in-12', 'in-13', 'wider'].map((id) => {
+          const element = document.getElementById(id);
+          return [id, element.hasAttribute('data-ad-highlighter-full-width'), element.hasAttribute('data-ad-highlighter-keep-colors')];
+        });
+      }, inset),
+    );
+  assert.deepEqual(await marksWith(12), [
+    ['full', true, false],
+    ['wider-1', true, false],
+    ['in-12', true, false],
+    ['in-13', false, true],
+    ['wider', false, true],
+  ]);
+  // Without the setting, or with 0, only a part as wide as the post counts.
+  for (const inset of [undefined, 0]) {
+    assert.deepEqual(await marksWith(inset), [
+      ['full', true, false],
+      ['wider-1', true, false],
+      ['in-12', false, true],
+      ['in-13', false, true],
+      ['wider', false, true],
+    ]);
+  }
+});
+
+test('onLineOrJustUnder counts a label on the lines of a name or the line just under them, measured by one line of the name', async () => {
+  const result = await withCore((page) =>
+    page.evaluate(() => {
+      const post = document.getElementById('a');
+      post.style.cssText = 'width:200px; font:16px/20px sans-serif';
+      // A line, then a name on two lines that starts with white space,
+      // then three lines of 20 pixels each.
+      post.innerHTML = `
+        <div id="above">Above</div>
+        <div id="name">
+          <b>A name long enough to take two lines</b>
+        </div>
+        <div id="under-1">One</div>
+        <div id="under-2">Two</div>
+        <div id="under-3">Three</div>`;
+      const name = document.getElementById('name');
+      return {
+        nameHeight: name.getBoundingClientRect().height,
+        found: ['above', 'name', 'under-1', 'under-2', 'under-3'].filter((id) =>
+          adHighlighter.onLineOrJustUnder(document.getElementById(id), name),
+        ),
+      };
+    }),
+  );
+  // The test only means something when the name takes two lines.
+  assert.equal(result.nameHeight, 40);
+  assert.deepEqual(result.found, ['name', 'under-1']);
+});
+
 test('full-width parts: a part a fraction narrower counts, fixed layers and picture backgrounds keep colors, and the yellow fills the part', async () => {
   const result = await withCore(async (page) => {
     await page.addStyleTag({ path: CSS });
@@ -502,7 +585,7 @@ test('full-width parts: a part a fraction narrower counts, fixed layers and pict
   });
 });
 
-test('keeps the colors of a layer on a photo or video, even with no background, but not of other layers', async () => {
+test('keeps the colors of a layer on a photo or video, or of a frame that a photo or video fills, but not of other layers or of a column with a small one', async () => {
   const result = await withCore((page) =>
     page.evaluate(() => {
       document.getElementById('a').innerHTML = `
@@ -510,9 +593,16 @@ test('keeps the colors of a layer on a photo or video, even with no background, 
           <video style="display:block; width:100%; height:50px"></video>
           <div id="time" style="position:absolute; right:0; bottom:0">0:15</div>
           <div id="elsewhere" style="position:absolute; top:-100px">Above</div>
+          <div id="touching" style="position:absolute; top:-20px; height:20px">Touches the top of the video</div>
+          <div id="one-pixel-over" style="position:absolute; top:-19px; height:20px">One pixel on the video</div>
+        </div>
+        <div id="column" style="position:absolute; left:0; top:60px; width:200px"><video style="width:20px; height:20px"></video>Name</div>
+        <div id="frame" style="position:absolute; left:0; top:200px; width:100px; height:50px">
+          <video style="position:absolute; left:0; top:0; width:100%; height:100%"></video>
+          <span id="frame-text" style="position:relative">On the video</span>
         </div>`;
       adHighlighter.watch(way(articles, (element) => element.id === 'a', 'video'));
-      return ['video-box', 'time', 'elsewhere'].map((id) => {
+      return ['video-box', 'time', 'elsewhere', 'touching', 'one-pixel-over', 'column', 'frame'].map((id) => {
         const element = document.getElementById(id);
         return [id, element.hasAttribute('data-ad-highlighter-full-width'), element.hasAttribute('data-ad-highlighter-keep-colors')];
       });
@@ -522,6 +612,15 @@ test('keeps the colors of a layer on a photo or video, even with no background, 
     ['video-box', true, false],
     ['time', false, true],
     ['elsewhere', false, false],
+    // A layer that only touches the edge of the video is not on it.
+    ['touching', false, false],
+    ['one-pixel-over', false, true],
+    // A layer that holds a small video, as a column holds a profile
+    // picture, takes the ad's text color.
+    ['column', false, false],
+    // A frame that holds a video as big as itself, with text on the video,
+    // keeps its colors.
+    ['frame', false, true],
   ]);
 });
 

@@ -69,29 +69,12 @@
     // When the name is itself a label word, a label could be a copy of the
     // name, such as on the profile picture, so nothing counts.
     if (AD_LABELS.has(adHighlighter.visibleText(author.textContent))) return false;
-    const name = author.getBoundingClientRect();
-    const line = lineHeight(author);
-    return labels.some((label) => {
-      if (adHighlighter.insideWithin(label, `${HEADING}, ${POST_TEXT}`, post)) return false;
-      if (!adHighlighter.isVisible(label, post)) return false;
-      const box = label.getBoundingClientRect();
-      const middle = box.top + box.height / 2;
-      return middle >= name.top && middle <= name.bottom + line;
-    });
-  }
-
-  // The height of one line of text in heading, measured on the page, or 0
-  // when the heading has no text. A long name can take two lines, and the
-  // line under the name must not grow with it.
-  function lineHeight(heading) {
-    const walker = document.createTreeWalker(heading, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (adHighlighter.visibleText(node.nodeValue) === '') continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return range.getClientRects()[0]?.height ?? 0;
-    }
-    return 0;
+    return labels.some(
+      (label) =>
+        !adHighlighter.insideWithin(label, `${HEADING}, ${POST_TEXT}`, post) &&
+        adHighlighter.isVisible(label, post) &&
+        adHighlighter.onLineOrJustUnder(label, author),
+    );
   }
 
   // True when text is Facebook's ad label, alone or as one part of a line

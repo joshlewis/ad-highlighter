@@ -5,8 +5,9 @@
 // and marks each ad with the data-ad-highlighter attribute.
 // src/highlight.css paints marked ads.
 //
-// The extension makes no network requests and stores nothing. It only reads
-// the page it runs on and marks the ads it finds there.
+// The extension makes no network requests and stores nothing but the
+// highlight color (see src/color.js). It only reads the page it runs on and
+// marks the ads it finds there.
 
 const adHighlighter = (() => {
   'use strict';
@@ -62,6 +63,16 @@ const adHighlighter = (() => {
   //   site.keepColors    Optional. A CSS selector for more parts of an ad
   //                      that keep the site's own colors, such as photos
   //                      and videos.
+  //   site.fullWidthInset
+  //                      Optional. A number of pixels, 0 or more. A part
+  //                      still counts as the full width of the ad when it
+  //                      is narrower than the ad by up to twice this number,
+  //                      as when the site sets the part in by this many
+  //                      pixels on each side. Only the width counts, not
+  //                      where the part sits. Use it for a site that sets
+  //                      the parts of a post in from its sides, such as the
+  //                      text under a photo. Without it, a part counts only
+  //                      when it is as wide as the ad, to within one pixel.
   //
   // watch() throws, before it starts, when site is not in this form.
   function watch(site) {
@@ -69,6 +80,7 @@ const adHighlighter = (() => {
     // Copies, so a later change to site cannot undo the checks above.
     const ways = Object.freeze([...site.ways]);
     const keepColors = site.keepColors;
+    const inset = site.fullWidthInset ?? 0;
 
     // Show the first error from each part of the site file in the console,
     // once, so a broken part is easy to find without filling the console.
@@ -124,7 +136,7 @@ const adHighlighter = (() => {
       const postsFrom = new Map();
       const adPosts = new Set(ways.flatMap((way, index) => adsFoundBy(way, index, postsFrom)));
       const ads = [...adPosts].map((post) => {
-        const parts = adParts(post, keepColors);
+        const parts = adParts(post, keepColors, inset);
         return [post, parts, aroundKept(post, parts)];
       });
 
@@ -188,24 +200,31 @@ const adHighlighter = (() => {
         throw new TypeError(`Ad Highlighter: site.ways[${index}] needs the functions posts() and isAd(post).`);
       }
     });
-    if (site.keepColors === undefined) return;
-    try {
-      document.createDocumentFragment().querySelector(site.keepColors);
-    } catch {
-      throw new SyntaxError(`Ad Highlighter: site.keepColors is not a CSS selector: ${site.keepColors}`);
+    if (site.keepColors !== undefined) {
+      try {
+        document.createDocumentFragment().querySelector(site.keepColors);
+      } catch {
+        throw new SyntaxError(`Ad Highlighter: site.keepColors is not a CSS selector: ${site.keepColors}`);
+      }
+    }
+    const inset = site.fullWidthInset;
+    if (inset !== undefined && !(typeof inset === 'number' && Number.isFinite(inset) && inset >= 0)) {
+      const shown = typeof inset === 'string' ? JSON.stringify(inset) : String(inset);
+      throw new TypeError(`Ad Highlighter: site.fullWidthInset must be a number of pixels, 0 or more, not the ${typeof inset} ${shown}`);
     }
   }
 
   // The elements in an ad, each paired with what happens to it (a value
   // of PART). Each scan decides again, because sites reuse page elements.
-  function adParts(post, selector) {
-    // The boxes of the parts that match selector, such as photos and videos.
-    const keptBoxes = selector === undefined ? [] : [...post.querySelectorAll(selector)].map((kept) => kept.getBoundingClientRect());
+  function adParts(post, selector, inset) {
+    // The parts that match selector, such as photos and videos, each with
+    // its box.
+    const kept = selector === undefined ? [] : [...post.querySelectorAll(selector)].map((element) => [element, element.getBoundingClientRect()]);
     const parts = [];
     const walker = document.createTreeWalker(post, NodeFilter.SHOW_ELEMENT);
     let part = walker.nextNode();
     while (part !== null) {
-      const kind = partKind(part, post, selector, keptBoxes);
+      const kind = partKind(part, post, selector, kept, inset);
       parts.push([part, kind]);
       // Everything inside a part that keeps its colors keeps them too, and
       // the inside of an icon has no text, so skip to the next part after it.
@@ -219,12 +238,14 @@ const adHighlighter = (() => {
     return parts;
   }
 
-  // What happens to one part of post. keptBoxes holds the boxes of the
-  // parts that match selector. These parts keep the site's colors:
+  // What happens to one part of post. kept holds the parts that match
+  // selector, each with its box, and inset is the site's fullWidthInset, or
+  // 0. These parts keep the site's colors:
   //
   //   - a part that matches the site's keepColors selector, such as a photo;
   //   - a layer placed on top of one of those, such as a time label on a
-  //     video, because the ad's text color on a photo would be hard to read;
+  //     video, because the ad's text color on a photo would be hard to read
+  //     (see liesOnTop);
   //   - a part that draws a picture as its background, like a photo does.
   //
   // A part that paints a background color of its own, at least half
@@ -232,24 +253,41 @@ const adHighlighter = (() => {
   // post, such as the card or the bar under a link. A narrower part with a
   // background, such as a button, keeps the site's colors, and so does any
   // other layer, so that the highlight color never covers a photo.
-  function partKind(part, post, selector, keptBoxes) {
+  function partKind(part, post, selector, kept, inset) {
     if (selector !== undefined && part.matches(selector)) return PART.KEEP_COLORS;
     const style = getComputedStyle(part);
     const onTop = style.position === 'absolute' || style.position === 'fixed';
-    if (onTop && overlapsAny(part.getBoundingClientRect(), keptBoxes)) return PART.KEEP_COLORS;
+    if (onTop) {
+      const box = part.getBoundingClientRect();
+      if (kept.some(([element, keptBox]) => liesOnTop(part, box, element, keptBox))) return PART.KEEP_COLORS;
+    }
     if (style.backgroundImage.includes('url(')) return PART.KEEP_COLORS;
     // src/highlight.css paints a full-width part with an image layer, never
     // a background color, so this reads the site's color, not the
     // highlight color.
     if (colorOpacity(style.backgroundColor) < 0.5) return PART.AD_TEXT;
-    return spansWidth(part, post) && !onTop ? PART.FULL_WIDTH : PART.KEEP_COLORS;
+    return spansWidth(part, post, inset) && !onTop ? PART.FULL_WIDTH : PART.KEEP_COLORS;
   }
 
-  // True when box overlaps one of boxes.
-  function overlapsAny(box, boxes) {
-    return boxes.some(
-      (other) => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
-    );
+  // True when the layer part, with box, lies on top of element, a part
+  // that keeps its colors, with keptBox. A layer that holds element lies
+  // on top of it only when element fills at least half of the layer, as a
+  // photo fills its frame and the frame's text sits on the photo. A column
+  // that holds a small profile picture does not lie on top of it.
+  function liesOnTop(part, box, element, keptBox) {
+    if (!overlaps(box, keptBox)) return false;
+    if (!part.contains(element)) return true;
+    return area(keptBox) >= area(box) / 2;
+  }
+
+  // True when boxes a and b overlap. Boxes that only touch do not.
+  function overlaps(a, b) {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  }
+
+  // The area of box.
+  function area(box) {
+    return box.width * box.height;
   }
 
   // The elements between post and each part in parts that keeps its colors
@@ -275,9 +313,13 @@ const adHighlighter = (() => {
     return false;
   }
 
-  // True when element is as wide as post, to within one pixel.
-  function spansWidth(element, post) {
-    return Math.abs(element.getBoundingClientRect().width - post.getBoundingClientRect().width) <= 1;
+  // True when element is as wide as post, to within one pixel, or narrower
+  // than post by up to twice inset pixels. Only the width counts, not where
+  // element sits.
+  function spansWidth(element, post, inset) {
+    const width = element.getBoundingClientRect().width;
+    const postWidth = post.getBoundingClientRect().width;
+    return width <= postWidth + 1 && width >= postWidth - 2 * inset - 1;
   }
 
   // The opacity, from 0 to 1, of a computed CSS color such as
@@ -385,5 +427,40 @@ const adHighlighter = (() => {
     return middleA >= boxB.top && middleA <= boxB.bottom;
   }
 
-  return { watch, outermost, findOwn, insideWithin, findLabels, isLabelText, visibleText, isVisible, onSameLine };
+  // True when the vertical middle of label lies on the lines of name or on
+  // the line just under them. A long name can take two lines, and the line
+  // under the name must not grow with it, so the window is the name's box
+  // and one more line of the name's text.
+  function onLineOrJustUnder(label, name) {
+    const box = label.getBoundingClientRect();
+    const nameBox = name.getBoundingClientRect();
+    const middle = box.top + box.height / 2;
+    return middle >= nameBox.top && middle <= nameBox.bottom + lineHeight(name);
+  }
+
+  // The height of one line of text in element, measured on the page, or 0
+  // when element has no text that shows.
+  function lineHeight(element) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (visibleText(node.nodeValue) === '') continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects()[0]?.height ?? 0;
+    }
+    return 0;
+  }
+
+  return {
+    watch,
+    outermost,
+    findOwn,
+    insideWithin,
+    findLabels,
+    isLabelText,
+    visibleText,
+    isVisible,
+    onSameLine,
+    onLineOrJustUnder,
+  };
 })();
