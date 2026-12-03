@@ -81,7 +81,7 @@ The extension reads Facebook's English labels. If your Facebook is in another la
 
 ## How it finds ads on Instagram
 
-Instagram shows ads in the home feed and on the Reels page. It marks each ad in the home feed with the word "Ad" on the line under the author's name (it has also used "Sponsored"), and ads show no timestamp. A post is highlighted only when it has that label in its header and at least one of these two checks agrees:
+Ad Highlighter finds ads in Instagram's home feed and on the Reels page. Instagram marks each ad in the home feed with the word "Ad" on the line under the author's name (it has also used "Sponsored"), and ads show no timestamp. A post is highlighted only when it has that label in its header and at least one of these two checks agrees:
 
 1. The label is on the author's line or the line just under it.
 2. The post has no timestamp of its own.
@@ -92,7 +92,7 @@ The header is the top of the post, down to the bottom of its photo or video. On 
 
 Instagram leaves a space under each post. Ad Highlighter keeps that space in the page's own color, so the highlight does not touch the next post. The icons, the text, and the bar under an ad's photo that holds its "Shop now" link take the highlight color too.
 
-On the Reels page, Instagram shows one reel at a time, with the reel's details to the left of its video. An ad shows "Ad" or "Sponsored" at the bottom of those details, and reels show no timestamps. So a reel is highlighted when a reader can see that label in its details. On the video, to the right of it, in the reel's text or in a link, it never counts. Ad Highlighter finds the reels by the list that snaps to one reel at a time as you scroll. The whole reel takes the highlight color, and the video and the "Shop now" button keep their own colors.
+On the Reels page, Instagram shows one reel at a time, with the reel's details to the left of its video. An ad shows "Ad" or "Sponsored" at the bottom of those details, and reels show no timestamps. So a reel is highlighted when a reader can see that label in its details. On the video, to the right of it, in the reel's text or in a link, it never counts. On a page that reads right to left, the sides swap. Ad Highlighter finds the reels by the list that snaps to one reel at a time as you scroll. The whole reel takes the highlight color, and the video and the "Shop now" button keep their own colors.
 
 Stories show ads in a different layout, and Ad Highlighter does not mark those yet.
 
