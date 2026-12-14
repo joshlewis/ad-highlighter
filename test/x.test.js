@@ -21,46 +21,75 @@ const WHITE = 'rgb(255, 255, 255)';
 // The pages the tests open. Any other request comes from the extension.
 const PAGES = ['https://x.com/home', 'https://x.com/no-timestamps'];
 
-// One sample post, built like a post on X.
+// One sample post, built like a post on X. X rebuilt its posts in December
+// 2026, and the sample follows the new markup unless old is true.
+//   old         Build the post with X's markup from before December 2026:
+//               data-testid names, a <time> tag in the timestamp, and a
+//               label that is not a link.
 //   time        The post shows a timestamp of its own.
 //   label       Text placed where X puts its ad label, or null for none.
-//   labelPlace  'author-line' (beside the author's name), 'top' (on a line
-//               above it) or 'bottom'.
+//               In the new markup the label is a link to the author's
+//               profile, as on X.
+//   labelPlace  'author-line' (after the author's handle), 'top' (on a
+//               line above it) or 'bottom'.
 //   labelStyle  CSS for the label, to hide it.
 //   author      The author's display name.
-//   userName    false to leave out the author block's data-testid.
+//   handle      false to leave out the author's handle, @author.
 //   style       CSS for the post itself.
 //   extra       More HTML inside the post: media, a quoted post, a card.
+//
+// Every post links to its view count at /author/status/1/analytics, as on
+// X. That link is not a timestamp, so ads must still be found with it.
 function post(id, options = {}) {
   const {
+    old = false,
     time = true,
     label = null,
     labelPlace = 'author-line',
     labelStyle = '',
     author = 'Author',
-    userName = true,
+    handle = true,
     style = '',
     extra = '',
   } = options;
-  const timeHtml = time ? '<a href="/author/status/1" role="link"><time datetime="2026-11-23T00:00:00Z">1h</time></a>' : '';
-  const labelHtml = label === null ? '' : `<div><div dir="ltr"><span style="${labelStyle}">${label}</span></div></div>`;
+  const timeHtml = old
+    ? '<a href="/author/status/1" role="link"><time datetime="2026-11-23T00:00:00Z">1h</time></a>'
+    : '<span><a href="/author/status/1">1h</a></span>';
+  const labelHtml = old
+    ? `<div><div dir="ltr"><span class="label" style="${labelStyle}">${label}</span></div></div>`
+    : `<span><a class="label" href="/author" style="${labelStyle}">${label}</a></span>`;
+  const labelAt = (place) => (label !== null && labelPlace === place ? labelHtml : '');
+  const nameHtml = old
+    ? `<div data-testid="User-Name" class="name"><a href="/author" role="link"><span>${author}</span></a>` +
+      (handle ? '<a href="/author" role="link" tabindex="-1"><span>@author</span></a>' : '') +
+      (time ? timeHtml : '') +
+      '</div>'
+    : `<div class="name"><span><a href="/author"><div dir="auto">${author}</div></a></span>` +
+      (handle ? '<span><a tabindex="-1" href="/author"><span dir="ltr">@author</span></a></span>' : '') +
+      '</div>' +
+      (time ? timeHtml : '');
   return `
-    <article data-testid="tweet" id="${id}" style="${style}">
-      ${labelPlace === 'top' ? labelHtml : ''}
+    <article ${old ? 'data-testid="tweet"' : 'role="none"'} id="${id}" style="${style}">
+      ${labelAt('top')}
       <div class="header">
-        <div ${userName ? 'data-testid="User-Name"' : ''} class="name"><a href="/author"><span>${author}</span></a><span>@author</span>${timeHtml}</div>
-        ${labelPlace === 'author-line' ? labelHtml : ''}
+        <a tabindex="-1" href="/author"><img class="avatar" width="20" height="20" alt=""></a>
+        ${nameHtml}
+        ${labelAt('author-line')}
         <span class="slot">Hi</span>
-        <button data-testid="caret">More</button>
+        <button aria-label="More">More</button>
       </div>
-      <div data-testid="tweetText" lang="en"><span>Hello</span> <a href="https://example.com" style="text-decoration:none">example.com</a></div>
+      <div ${old ? 'data-testid="tweetText" ' : ''}lang="en" dir="auto"><span>Hello</span> <a href="https://example.com" style="text-decoration:none">example.com</a></div>
       ${extra}
-      ${labelPlace === 'bottom' ? labelHtml : ''}
+      ${labelAt('bottom')}
+      <div><a href="/author/status/1/analytics">174</a></div>
     </article>`;
 }
 
-// Text drawn on a photo or video, with no background of its own.
-const overlay = (testid, id) => `<div data-testid="${testid}"><div id="${id}" style="color:${WHITE}">Watch now</div></div>`;
+// A photo or video with text drawn on top of it, such as "Watch now".
+const media = (tag, id) =>
+  `<div style="position:relative;width:320px;height:180px">` +
+  `<${tag} width="320" height="180" style="display:block"></${tag}>` +
+  `<div id="${id}" style="position:absolute;left:8px;bottom:8px;color:${WHITE}">Watch now</div></div>`;
 
 // A part with a background of its own, such as the "Shop now" bar under a
 // link card.
@@ -70,51 +99,57 @@ const bar = (id, background) => `<div id="${id}" style="background:${background}
 // bar is the last part inside the card, so the parts after the card only get
 // checked if the scan climbs back out of it.
 const cardParts = `
-  <div data-testid="card.wrapper">${bar('card-bar', 'rgb(0, 0, 0)')}</div>
+  <div class="card">${bar('card-bar', 'rgb(0, 0, 0)')}</div>
   ${bar('image-label', 'rgba(0, 0, 0, 0.77)')}
   ${bar('half-tint', 'rgba(0, 0, 0, 0.5)')}
   ${bar('p3-solid', 'color(display-p3 0 0 0)')}
   <div id="faint-tint" style="background:rgba(255, 255, 255, 0.1);color:${LIGHT}">Tinted</div>
   <div id="p3-faint" style="background:color(display-p3 0 0 0 / 0.2);color:${LIGHT}">Faint</div>`;
 
-const quotedPost = '<div role="link"><div data-testid="User-Name"><span>Other</span><time>2h</time></div><div lang="en">Quoted text</div></div>';
+// A quoted post, as X shows it: a frame with role="link" around a post of
+// its own, with its own handle and timestamp.
+const quotedPost =
+  '<div role="link"><article role="none"><div class="name"><a href="/other"><div dir="auto">Other</div></a>' +
+  '<a href="/other"><span dir="ltr">@other</span></a></div><a href="/other/status/2">2h</a>' +
+  '<div lang="en">Quoted text</div></article></div>';
 
 // The sample feed. Ids that start with "ad" are ads; all others are not.
 const FEED = [
   post('normal'),
-  post('ad', { time: false, label: 'Ad', extra: overlay('videoPlayer', 'video-overlay') }),
-  post('ad-with-photo', { time: false, label: 'Ad', extra: overlay('tweetPhoto', 'photo-overlay') }),
+  post('ad', { time: false, label: 'Ad', extra: media('video', 'video-overlay') }),
+  post('ad-with-photo', { time: false, label: 'Ad', extra: media('img', 'photo-overlay') }),
   post('ad-with-card', { time: false, label: 'Ad', extra: cardParts }),
   post('ad-with-time', { label: 'Ad', style: 'background-color: rgb(0, 0, 0)' }), // check 1 alone
   post('ad-label-at-bottom', { time: false, label: '\n  Promoted\n', labelPlace: 'bottom' }), // check 2 alone
   post('ad-quoting-a-post', { time: false, label: 'Ad', labelPlace: 'bottom', extra: quotedPost }),
-  post('ad-to-normal', { time: false, label: 'Ad', extra: overlay('tweetPhoto', 'reused-overlay') }),
-  post('ad-loses-colors', { time: false, label: 'Ad', extra: overlay('videoPlayer', 'lost-overlay') + bar('lost-bar', 'rgb(0, 0, 0)') }),
+  post('ad-to-normal', { time: false, label: 'Ad', extra: media('img', 'reused-overlay') }),
+  post('ad-loses-colors', { time: false, label: 'Ad', extra: media('video', 'lost-overlay') + bar('lost-bar', 'rgb(0, 0, 0)') }),
+  // X's markup from before December 2026, which both checks still read.
+  post('ad-old-markup', { old: true, time: false, label: 'Ad' }),
+  post('ad-old-markup-with-time', { old: true, label: 'Promoted' }), // check 1 alone
+  post('normal-old-markup', { old: true }),
+  post('normal-old-markup-label-at-bottom', { old: true, label: 'Ad', labelPlace: 'bottom' }),
   post('normal-label-at-bottom', { label: 'Ad', labelPlace: 'bottom' }),
   post('normal-label-above-author', { label: 'Ad', labelPlace: 'top' }),
+  // The name sits on the author's line, but before the handle.
   post('normal-author-named-ad', { author: 'Ad' }),
   post('normal-ads-on-author-line', { label: 'Ads' }),
-  post('normal-no-user-name', { label: 'Ad', userName: false }),
-  post('normal-quote-name-beside-label', {
-    userName: false,
-    extra: `<div style="display:flex"><div role="link"><div data-testid="User-Name"><span>Other</span><time>2h</time></div></div><div dir="ltr"><span>Ad</span></div></div>`,
+  post('normal-no-handle', { label: 'Ad', handle: false }),
+  post('normal-quote-handle-beside-label', {
+    handle: false,
+    extra:
+      '<div style="display:flex"><div role="link"><article><a href="/other"><span dir="ltr">@other</span></a>' +
+      '<a href="/other/status/2">2h</a></article></div><span>Ad</span></div>',
   }),
   post('normal-hidden-label', { label: 'Ad', labelStyle: 'display:none' }),
   post('normal-text-becomes-ad'),
   // Posts with no timestamp, so check 2 agrees. Each holds the word "Ad"
   // only where it is part of the post, so none of them is an ad. Each of
-  // these places matches exactly one entry of NOT_A_LABEL in src/sites/x.js.
+  // these places is one kind of place that src/sites/x.js never reads a
+  // label from.
   post('normal-ad-in-text', { time: false, extra: '<div lang="en"><span>Ad</span></div>' }),
-  post('normal-ad-in-post-text', { time: false, extra: '<div data-testid="tweetText"><span>Ad</span></div>' }),
-  post('normal-ad-in-link', { time: false, extra: '<a href="/ad">Ad</a>' }),
-  post('normal-ad-in-other-link', { time: false, extra: '<span role="link">Ad</span>' }),
-  post('normal-ad-in-name', { time: false, extra: '<div data-testid="User-Name"><span>Ad</span></div>' }),
-  post('normal-ad-in-card', { time: false, extra: '<div data-testid="card.wrapper"><span>Ad</span></div>' }),
-  post('normal-ad-in-video', { time: false, extra: '<div data-testid="videoPlayer"><span>Ad</span></div>' }),
-  post('normal-ad-in-video-component', { time: false, extra: '<div data-testid="videoComponent"><span>Ad</span></div>' }),
-  post('normal-ad-in-photo', { time: false, extra: '<div data-testid="tweetPhoto"><span>Ad</span></div>' }),
+  post('normal-ad-in-link-to-other-site', { time: false, extra: '<a href="https://example.com/ad"><div><span>Ad</span></div></a>' }),
   post('normal-ad-in-inner-post', { time: false, extra: '<article id="inner-post"><span>Ad</span></article>' }),
-  // A quoted post on X, which two entries of NOT_A_LABEL cover.
   post('normal-ad-in-quote', { time: false, extra: '<div role="link"><span>Ad</span></div>' }),
   // The label must be the whole text of its element.
   post('normal-ad-starts-word', { time: false, extra: '<div>Ad<span>vertising</span></div>' }),
@@ -150,16 +185,21 @@ before(async () => {
   await context.route('**', (route) => route.abort());
   await context.route('https://x.com/home', (route) => route.fulfill({ contentType: 'text/html', body: page(FEED) }));
   // A page where no post shows a timestamp of its own. Only posts inside
-  // other posts, and parts of the page outside every post, show one.
+  // other posts, and parts of the page outside every post, link to a post.
   await context.route('https://x.com/no-timestamps', (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: page(
-        '<aside><div role="link"><time>5m</time></div><time>6m</time></aside>' +
+        '<aside><div role="link"><a href="/other/status/5">5m</a></div><a href="/other/status/6">6m</a></aside>' +
           post('ad-no-time-anywhere', { time: false, label: 'Ad' }) +
           post('normal-no-time-anywhere', { time: false, label: 'Ad', labelPlace: 'bottom' }) +
           post('normal-only-quote-has-time', { time: false, label: 'Ad', labelPlace: 'bottom', extra: quotedPost }) +
-          post('normal-only-inner-article-has-time', { time: false, label: 'Ad', labelPlace: 'bottom', extra: '<article><time>3h</time></article>' }),
+          post('normal-only-inner-article-has-time', {
+            time: false,
+            label: 'Ad',
+            labelPlace: 'bottom',
+            extra: '<article><a href="/other/status/3">3h</a></article>',
+          }),
       ),
     }),
   );
@@ -214,7 +254,8 @@ test('paints an ad yellow with dark text and underlined links', async () => {
   // This ad has a black background of its own, so the yellow must win.
   assert.equal(await computed('#ad-with-time', 'backgroundColor'), YELLOW);
   assert.equal(await computed('#ad [lang] span'), DARK);
-  assert.equal(await computed('#ad .name span'), DARK);
+  assert.equal(await computed('#ad .name [dir="auto"]'), DARK);
+  assert.equal(await computed('#ad .label'), DARK);
   // The link in the text has text-decoration:none of its own. The author's
   // name is a link too, but it is not in the post's text.
   assert.equal(await computed('#ad [lang] a', 'textDecorationLine'), 'underline');
@@ -250,7 +291,7 @@ test('drops the site colors from a part that no longer keeps them', async () => 
   assert.equal(await computed('#lost-overlay'), WHITE);
   assert.equal(await computed('#lost-bar'), WHITE);
   await tab.evaluate(() => {
-    document.querySelector('#ad-loses-colors [data-testid="videoPlayer"]').removeAttribute('data-testid');
+    document.querySelector('#ad-loses-colors video').remove();
     document.getElementById('lost-bar').style.background = 'none';
   });
   await waitForScan();
@@ -263,8 +304,8 @@ test('unmarks a post, and every part of it, when the site reuses an ad element f
   assert.equal(await computed('#reused-overlay'), WHITE);
   await tab.evaluate(() => {
     const element = document.getElementById('ad-to-normal');
-    element.querySelector('[dir="ltr"]').remove();
-    element.querySelector('[data-testid="User-Name"]').insertAdjacentHTML('beforeend', '<a href="/author/status/2"><time>2h</time></a>');
+    element.querySelector('.label').remove();
+    element.querySelector('.name').insertAdjacentHTML('afterend', '<span><a href="/author/status/2">2h</a></span>');
   });
   await tab.waitForSelector('#ad-to-normal:not([data-ad-highlighter])');
   assert.equal(await tab.evaluate(() => document.querySelector('#ad-to-normal [data-ad-highlighter-keep-colors]')), null);
@@ -280,7 +321,7 @@ test('reacts when only the text of a post changes', async () => {
 
 test('ignores a hidden label, even when the author line crosses the top of the window', async () => {
   const box = await tab.evaluate(() => {
-    const name = document.querySelector('#normal-hidden-label [data-testid="User-Name"]');
+    const name = document.querySelector('#normal-hidden-label .name');
     window.scrollBy(0, name.getBoundingClientRect().top + 4);
     const { top, bottom } = name.getBoundingClientRect();
     return { top, bottom };

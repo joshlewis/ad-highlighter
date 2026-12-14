@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ad Highlighter",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Paints ads bright yellow, or a color you pick, so you can tell at a glance what is an ad and what isn't.",
   "icons": {
     "16": "icons/icon16.png",

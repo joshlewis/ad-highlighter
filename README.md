@@ -54,14 +54,16 @@ It also works in Brave, and it should work in other browsers built on Chrome, su
 
 ## How it finds ads on X
 
-X marks each ad with the word "Ad" on the same line as the author's name (older ads say "Promoted"), and ads show no timestamp. A post is highlighted only when it has that label and at least one of these two checks agrees:
+X marks each ad with the word "Ad" on the line with the author's name and handle (older ads say "Promoted"), and ads show no timestamp. A post is highlighted only when it has that label and at least one of these two checks agrees:
 
-1. The label is on the same line as the author's name.
+1. The label is on the same line as the author's handle (such as @example), after it.
 2. The post has no timestamp of its own.
 
 If X changes one of these, the other check still finds ads. Each check fails safe: if a change on X stops a check from working, that check stops finding ads instead of marking normal posts.
 
-The label counts only when the word stands alone and a reader can see it. Inside a post's text, a name, a link, a quoted post, a link card, a photo or a video, it never counts.
+X changes its page markup often. In December 2026 it rebuilt its posts, and the names and tags that Ad Highlighter used to read went away. So Ad Highlighter now finds the handle and the timestamp by where they link, which X has kept the same for many years: a handle links to a profile, such as x.com/example, and a timestamp links to its post, such as x.com/example/status/123.
+
+The label counts only when the word stands alone and a reader can see it. In a post's text, a quoted post or a link to another site, such as a link card, it never counts. The author's name comes before the handle, so a name that reads "Ad" never counts either.
 
 The extension reads X's English labels. If your X is in another language, add the word X shows on ads to `AD_LABELS` in [`src/sites/x.js`](src/sites/x.js).
 

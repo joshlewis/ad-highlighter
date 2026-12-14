@@ -1,14 +1,24 @@
 // X (x.com, formerly Twitter)
 //
-// X changes its page markup often, so this file never uses X's generated
-// class names and does not depend on one exact page structure. A post counts
-// as an ad only when it shows X's ad label ("Ad" or "Promoted") AND one of
-// two separate checks agrees:
+// X changes its page markup often. In December 2026 it rebuilt its posts:
+// it dropped the data-testid names and <time> tags that this file used to
+// read, and made its ad label a link. So this file now reads only things
+// that X cannot change without changing what its readers see, or without
+// breaking links to X from all over the web:
 //
-//   1. The label sits on the same line as the author's name.
-//      (This is where X puts the label today.)
-//   2. The post has no timestamp of its own. (Normal posts show one. Ads
-//      do not.)
+//   - the <article> around each post, and the lang attribute on the text
+//     the author wrote, which X kept through that rebuild;
+//   - X's addresses: a profile is at /example and a post is at
+//     /example/status/123;
+//   - where the label sits on the screen.
+//
+// A post counts as an ad only when it shows X's ad label ("Ad" or
+// "Promoted") AND one of two separate checks agrees:
+//
+//   1. The label sits on the same line as the author's handle, such as
+//      @example, and after it. (This is where X puts the label today.)
+//   2. The post has no timestamp of its own. A timestamp links to the post
+//      itself. (Normal posts show one. Ads do not.)
 //
 // If X changes one of these things, the other check still works. Each check
 // fails safe: if X changes its page so that a check no longer works, that
@@ -21,37 +31,78 @@
   // language, add the word it shows on ads here.
   const AD_LABELS = new Set(['Ad', 'Promoted']);
 
-  // A post that X shows inside this post, such as a quoted post.
+  // A post that X shows inside this post, such as a quoted post. X draws a
+  // quoted post in a frame with role="link". Since December 2026 the frame
+  // holds an <article> too.
   const INNER_POST = 'div[role="link"], article';
 
-  // The photos and videos in a post.
-  const MEDIA = [
-    '[data-testid="videoPlayer"]',
-    '[data-testid="videoComponent"]',
-    '[data-testid="tweetPhoto"]',
-  ];
+  // The text the author wrote. X tags it with its language.
+  const AUTHOR_TEXT = '[lang]';
 
   // Places where the word "Ad" can be part of the post itself instead of
-  // X's label. Text inside any of these is never treated as the label.
-  const NOT_A_LABEL = [
-    '[lang]', // text the author wrote (X tags it with its language)
-    'a[href]', // names, handles, hashtags, links and link cards
-    '[role="link"]', // other links
-    INNER_POST,
-    '[data-testid="tweetText"]',
-    '[data-testid="User-Name"]',
-    '[data-testid="card.wrapper"]',
-    ...MEDIA,
-  ].join(',');
+  // X's label. Text inside any of these is never treated as the label, and
+  // neither is text in a link to another site, such as a link card (see
+  // linksAway). X's own label is a link to the advertiser's profile, so a
+  // link on X can hold the label.
+  const NOT_A_LABEL = [AUTHOR_TEXT, INNER_POST].join(',');
 
-  // True when at least one post on the page shows a timestamp of its own
-  // with <time>. Check 2 counts only then: if X stopped using <time> for
-  // timestamps, every post would pass it. A <time> is a post's own when the
-  // nearest post around it is an outermost <article>, not a quoted post.
-  // The loop stops at the first one it finds, so it is fast.
+  // The address of a profile on X, such as /example.
+  const PROFILE = /^\/\w+$/;
+
+  // The address of a post on X, such as /example/status/123. A post's
+  // timestamp links to the post. Other links to the post, such as its view
+  // count at /example/status/123/analytics, have more after the number.
+  const POST = /^\/\w+\/status\/\d+$/;
+
+  // Photos and videos.
+  const MEDIA = 'img, video';
+
+  // True when element is in a link to another site.
+  function linksAway(element) {
+    const link = element.closest('a[href]');
+    return link !== null && link.host !== location.host;
+  }
+
+  // The links to X in post whose address matches pattern. A link inside a
+  // part that matches the CSS selector skip does not count.
+  function ownLinks(post, pattern, skip) {
+    return [...post.querySelectorAll('a[href]')].filter(
+      (link) => link.host === location.host && pattern.test(link.pathname) && !adHighlighter.insideWithin(link, skip, post),
+    );
+  }
+
+  // The post's timestamp: a link to a post on X, but not one inside a
+  // quoted post. Or null.
+  function ownTimestamp(post) {
+    return ownLinks(post, POST, INNER_POST)[0] ?? null;
+  }
+
+  // The author's handle, such as @example: a link to the profile at
+  // /example whose text is @example. The text the author wrote can hold
+  // other people's handles, so those do not count. Or null.
+  function ownHandle(post) {
+    const handle = ownLinks(post, PROFILE, `${INNER_POST},${AUTHOR_TEXT}`).find(
+      (link) => adHighlighter.visibleText(link.textContent).toLowerCase() === `@${link.pathname.slice(1)}`.toLowerCase(),
+    );
+    return handle ?? null;
+  }
+
+  // True when label comes after handle in the page and a reader sees the
+  // two on the same line. The author's name also sits on that line, but
+  // before the handle, so a name that reads "Ad" never counts.
+  function afterOnSameLine(label, handle) {
+    const after = handle.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING;
+    return after !== 0 && !handle.contains(label) && adHighlighter.onSameLine(label, handle);
+  }
+
+  // True when at least one post on the page shows a timestamp of its own.
+  // Check 2 counts only then: if X stopped linking timestamps to posts,
+  // every post would pass it. The loop stops at the first one it finds, so
+  // it is fast.
   function pageShowsOwnTimestamps() {
-    for (const time of document.getElementsByTagName('time')) {
-      const holder = time.closest(INNER_POST);
+    for (const link of document.querySelectorAll('article a[href*="/status/"]')) {
+      if (link.host !== location.host || !POST.test(link.pathname)) continue;
+      const holder = link.closest(INNER_POST);
       if (holder?.matches('article') && holder.parentElement?.closest('article') === null) return true;
     }
     return false;
@@ -67,24 +118,25 @@
         posts: () => adHighlighter.outermost('article'),
 
         isAd(post) {
-          const labels = adHighlighter.findLabels(post, AD_LABELS, NOT_A_LABEL);
+          const labels = adHighlighter.findLabels(post, AD_LABELS, NOT_A_LABEL).filter((label) => !linksAway(label));
           if (labels.length === 0) return false;
 
           // Check 2: the post shows no timestamp of its own.
-          const ownTime = adHighlighter.findOwn(post, 'time', INNER_POST);
-          if (ownTime === null && pageShowsOwnTimestamps()) return true;
+          if (ownTimestamp(post) === null && pageShowsOwnTimestamps()) return true;
 
-          // Check 1: the label sits on the same line as the author's name.
-          const author = adHighlighter.findOwn(post, '[data-testid="User-Name"]', INNER_POST);
-          return author !== null && labels.some((label) => adHighlighter.onSameLine(label, author));
+          // Check 1: the label sits on the same line as the author's handle,
+          // after it.
+          const handle = ownHandle(post);
+          return handle !== null && labels.some((label) => afterOnSameLine(label, handle));
         },
       },
     ],
 
-    // Photos and videos keep X's colors, so text drawn on top of them stays
-    // readable. (The core also keeps the colors of a smaller part with its
-    // own background, such as a "Watch now" button. It paints a part with
-    // its own background that is as wide as the post like the ad.)
-    keepColors: MEDIA.join(','),
+    // Photos and videos keep X's colors, and so does text drawn on top of
+    // them, so it stays readable. (The core also keeps the colors of a
+    // smaller part with its own background, such as a "Watch now" button.
+    // It paints a part with its own background that is as wide as the post
+    // like the ad.)
+    keepColors: MEDIA,
   });
 })();
