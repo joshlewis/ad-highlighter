@@ -22,10 +22,15 @@ const WHITE = 'rgb(255, 255, 255)';
 const PAGES = ['https://x.com/home', 'https://x.com/no-timestamps'];
 
 // One sample post, built like a post on X. X rebuilt its posts in December
-// 2026, and the sample follows the new markup unless old is true.
+// 2026, and the sample follows the new markup unless old is true. In the
+// new markup, the <article> sits in an area with space around it and a
+// line under it, as on X. The area holds a link to the post that covers it
+// all. The area gets the id, because it is what an ad paints.
 //   old         Build the post with X's markup from before December 2026:
 //               data-testid names, a <time> tag in the timestamp, and a
-//               label that is not a link.
+//               label that is not a link. The <article> gets the id.
+//   contents    Put an element with display: contents between the area
+//               and the <article>.
 //   time        The post shows a timestamp of its own.
 //   label       Text placed where X puts its ad label, or null for none.
 //               In the new markup the label is a link to the author's
@@ -35,7 +40,7 @@ const PAGES = ['https://x.com/home', 'https://x.com/no-timestamps'];
 //   labelStyle  CSS for the label, to hide it.
 //   author      The author's display name.
 //   handle      false to leave out the author's handle, @author.
-//   style       CSS for the post itself.
+//   style       CSS for the element with the id.
 //   extra       More HTML inside the post: media, a quoted post, a card.
 //
 // Every post links to its view count at /author/status/1/analytics, as on
@@ -43,6 +48,7 @@ const PAGES = ['https://x.com/home', 'https://x.com/no-timestamps'];
 function post(id, options = {}) {
   const {
     old = false,
+    contents = false,
     time = true,
     label = null,
     labelPlace = 'author-line',
@@ -68,8 +74,8 @@ function post(id, options = {}) {
       (handle ? '<span><a tabindex="-1" href="/author"><span dir="ltr">@author</span></a></span>' : '') +
       '</div>' +
       (time ? timeHtml : '');
-  return `
-    <article ${old ? 'data-testid="tweet"' : 'role="none"'} id="${id}" style="${style}">
+  const article = `
+    <article ${old ? `data-testid="tweet" role="article" id="${id}" style="${style}"` : 'role="none"'}>
       ${labelAt('top')}
       <div class="header">
         <a tabindex="-1" href="/author"><img class="avatar" width="20" height="20" alt=""></a>
@@ -83,6 +89,13 @@ function post(id, options = {}) {
       ${labelAt('bottom')}
       <div><a href="/author/status/1/analytics">174</a></div>
     </article>`;
+  if (old) return article;
+  return (
+    `<div class="area" role="article" id="${id}" style="${style}">` +
+    '<a class="cover" href="/author/status/1" aria-hidden="true" tabindex="-1"></a>' +
+    (contents ? `<div style="display:contents">${article}</div>` : article) +
+    '</div>'
+  );
 }
 
 // A photo or video with text drawn on top of it, such as "Watch now".
@@ -124,6 +137,12 @@ const FEED = [
   post('ad-quoting-a-post', { time: false, label: 'Ad', labelPlace: 'bottom', extra: quotedPost }),
   post('ad-to-normal', { time: false, label: 'Ad', extra: media('img', 'reused-overlay') }),
   post('ad-loses-colors', { time: false, label: 'Ad', extra: media('video', 'lost-overlay') + bar('lost-bar', 'rgb(0, 0, 0)') }),
+  post('ad-with-contents-between', { time: false, label: 'Ad', contents: true }),
+  // An ad alone under a heading. The heading is not part of the ad's area.
+  `<section id="section-with-heading"><h2>Who to follow</h2>${post('ad-alone-under-heading', { time: false, label: 'Ad' })}</section>`,
+  // An ad that shares an element with a hidden post. That element is not
+  // part of the ad's area, though it is no bigger than the area.
+  `<div id="holds-two-posts">${post('ad-beside-hidden-post', { time: false, label: 'Ad' })}${post('normal-hidden', { style: 'display:none' })}</div>`,
   // X's markup from before December 2026, which both checks still read.
   post('ad-old-markup', { old: true, time: false, label: 'Ad' }),
   post('ad-old-markup-with-time', { old: true, label: 'Promoted' }), // check 1 alone
@@ -160,7 +179,9 @@ const page = (feed) => `<!doctype html>
 <head><style>
   body { background: #000; color: ${LIGHT}; font: 15px sans-serif; margin: 0 }
   main { padding-bottom: 100vh }
-  article { display: block; padding: 12px; border-bottom: 1px solid #333 }
+  article { display: block }
+  .area, article[data-testid] { position: relative; padding: 12px 16px; border-bottom: 1px solid #333 }
+  .cover { position: absolute; inset: 0 }
   .header { display: flex; gap: 8px; align-items: center }
   .name { display: flex; gap: 4px }
   a { color: rgb(29, 155, 240); text-decoration: none }
@@ -237,13 +258,13 @@ async function waitForScan() {
 }
 
 test('marks every ad and only the ads', async () => {
-  const ads = await tab.evaluate(() => [...document.querySelectorAll('article[id^="ad"]')].map((a) => a.id).sort());
+  const ads = await tab.evaluate(() => [...document.querySelectorAll('[id^="ad"]')].map((a) => a.id).sort());
   assert.deepEqual(await markedIds(), ads);
   // No part of a normal post gets a mark of any kind.
   assert.equal(
     await tab.evaluate(() =>
       document.querySelector(
-        'article[id^="normal"] :is([data-ad-highlighter], [data-ad-highlighter-keep-colors], [data-ad-highlighter-full-width], [data-ad-highlighter-around-kept])',
+        '[id^="normal"] :is([data-ad-highlighter], [data-ad-highlighter-keep-colors], [data-ad-highlighter-full-width], [data-ad-highlighter-around-kept])',
       ),
     ),
     null,
@@ -253,6 +274,11 @@ test('marks every ad and only the ads', async () => {
 test('paints an ad yellow with dark text and underlined links', async () => {
   // This ad has a black background of its own, so the yellow must win.
   assert.equal(await computed('#ad-with-time', 'backgroundColor'), YELLOW);
+  // The whole area takes the color, with the space around the <article>.
+  assert.equal(await computed('#ad', 'backgroundColor'), YELLOW);
+  assert.equal(await computed('#ad > article', 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await computed('#section-with-heading', 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+  assert.equal(await computed('#section-with-heading h2'), LIGHT);
   assert.equal(await computed('#ad [lang] span'), DARK);
   assert.equal(await computed('#ad .name [dir="auto"]'), DARK);
   assert.equal(await computed('#ad .label'), DARK);

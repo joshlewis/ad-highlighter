@@ -57,6 +57,11 @@
   // Photos and videos.
   const MEDIA = 'img, video';
 
+  // How far, in pixels, the area that X gives a post can reach past the
+  // post's <article> on each side. Since December 2026 X leaves 16 pixels
+  // of space at the sides of the <article>, and 12 above and below it.
+  const AREA_MARGIN = 24;
+
   // True when element is in a link to another site.
   function linksAway(element) {
     const link = element.closest('a[href]');
@@ -95,6 +100,32 @@
     return after !== 0 && !handle.contains(label) && adHighlighter.onSameLine(label, handle);
   }
 
+  // The area that X gives post, an <article>: the post with the space
+  // around it, down to the line under it. It is the largest element around
+  // post that holds no other post and reaches at most AREA_MARGIN pixels
+  // past post on each side. An element without a box of its own, such as
+  // one with display: contents, is passed over. When no element fits, the
+  // area is post itself.
+  function areaAround(post) {
+    const inner = post.getBoundingClientRect();
+    if (inner.width === 0 || inner.height === 0) return post;
+    const articles = post.getElementsByTagName('article').length + 1;
+    let area = post;
+    for (let parent = post.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement) {
+      if (parent.getElementsByTagName('article').length !== articles) break;
+      const outer = parent.getBoundingClientRect();
+      if (outer.width === 0 && outer.height === 0) continue;
+      const fits =
+        outer.left >= inner.left - AREA_MARGIN &&
+        outer.right <= inner.right + AREA_MARGIN &&
+        outer.top >= inner.top - AREA_MARGIN &&
+        outer.bottom <= inner.bottom + AREA_MARGIN;
+      if (!fits) break;
+      area = parent;
+    }
+    return area;
+  }
+
   // True when at least one post on the page shows a timestamp of its own.
   // Check 2 counts only then: if X stopped linking timestamps to posts,
   // every post would pass it. The loop stops at the first one it finds, so
@@ -115,9 +146,15 @@
       {
         // X shows each post as an <article>. A post shown inside another
         // post is part of that post, so only the outermost articles count.
-        posts: () => adHighlighter.outermost('article'),
+        // The whole area around each post takes the highlight color, so
+        // that the space X leaves around the post does too.
+        posts: () => adHighlighter.outermost('article').map(areaAround),
 
-        isAd(post) {
+        // area is one of the areas that posts() returns. The checks read
+        // only the <article> in it. X also lays a link to the post over the
+        // whole area, and that link is not a timestamp.
+        isAd(area) {
+          const post = area.matches('article') ? area : area.querySelector('article');
           const labels = adHighlighter.findLabels(post, AD_LABELS, NOT_A_LABEL).filter((label) => !linksAway(label));
           if (labels.length === 0) return false;
 
