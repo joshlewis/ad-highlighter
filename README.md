@@ -29,13 +29,13 @@ It has no noticeable effect on speed. One frame on a 60 Hz screen lasts 16.7 ms.
 
 | Measured on a live feed | X | Facebook | Instagram |
 |---|---|---|---|
-| Scans a second while you scroll | about 9 | about 9 | about 3 to 5 |
-| Time for one scan, on average | 0.8 ms | 1.4 ms | 1.1 ms |
-| Time for one scan, at most | 3 ms | 7 ms | 4 ms |
-| Share of the browser's time while you scroll | less than 1% | about 1% | less than 0.5% |
-| Share of the browser's time while the page sits still | less than 0.2% | less than 0.1% | less than 0.4% |
+| Scans a second while you scroll | about 8 | about 9 | about 3 to 5 |
+| Time for one scan, on average | 0.5 ms | 1.4 ms | 1.1 ms |
+| Time for one scan, at most | 4 ms | 7 ms | 4 ms |
+| Share of the browser's time while you scroll | less than 0.5% | about 1% | less than 0.5% |
+| Share of the browser's time while the page sits still | less than 0.1% | less than 0.1% | less than 0.4% |
 
-X and Facebook were measured in November 2026. Instagram was measured in December 2026, on the home feed and the Reels page. The Facebook numbers come from scrolling much faster than people read. On the Reels page, a playing video changes the page a few times a second, so scans go on while the page sits still. The yellow coloring adds no cost that could be measured when the browser redraws the page.
+Facebook was measured in November 2026. X was measured in December 2026, on the home feed after X rebuilt its posts, while scrolling about one screen a second. Instagram was measured in December 2026, on the home feed and the Reels page. The Facebook numbers come from scrolling much faster than people read. On the Reels page, a playing video changes the page a few times a second, so scans go on while the page sits still. The yellow coloring adds no cost that could be measured when the browser redraws the page.
 
 ## Install
 
